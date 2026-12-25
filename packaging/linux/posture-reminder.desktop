@@ -1,0 +1,21 @@
+# -----------------------------------------------------------------------------------------
+#   author          : Kutay Coskuner
+#   ai-contributors : Claude Opus 5.6 (claude-opus-5-6)
+#   last update     : 2026-12-25
+#   disclaimer      : Provided as is, without warranty of any kind; use at your own risk.
+#                     Check outputs before relying on them.
+# -----------------------------------------------------------------------------------------
+# posture-reminder.desktop -- Linux app menu entry, packed into the AppImage by
+# tasks.py --installer.
+#
+# Gotcha: Icon must match the icon's file name without extension (posture-reminder.png), or
+# linuxdeploy stops; tasks.py copies app.png under that name.
+
+[Desktop Entry]
+Type=Application
+Name=Posture Reminder
+Comment=Flashes a posture reminder on the screen
+Exec=posture-reminder
+Icon=posture-reminder
+Terminal=false
+Categories=Utility;

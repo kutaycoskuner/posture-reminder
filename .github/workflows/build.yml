@@ -1,0 +1,70 @@
+# build.yml -- CI: builds the app and runs its tests on a fresh Windows machine.
+#
+# Uses the same toolchain as docs/building.md (MSYS2 CLANG64: Clang, CMake, Ninja, Qt 6)
+# and the same entry point as a user (scripts/tasks.py), so a green run means the
+# documented steps work. Inside the MSYS2 shell CMake finds Qt by itself, so the shared
+# presets (debug, release) are enough; CMakeUserPresets.json is only for local machines.
+
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:      # the "Run workflow" button on GitHub
+
+# The run's token may only read the code; nothing here writes to the repository.
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows (MSYS2 CLANG64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}  # every step runs in the CLANG64 shell
+    steps:
+      # The repository uses SHA-256 commit ids. actions/checkout starts from an empty SHA-1
+      # repository and can't fetch a 64-character id ("couldn't find remote ref"), so clone
+      # instead: a clone takes the id format from GitHub. Runs before MSYS2 is set up, with
+      # the runner's own Git.
+      # Git logs in with the run's own token, so this works in a private repository too. Sent
+      # as a header for each command, it never appears in the URL, the log or the config.
+      - name: Get the code
+        shell: pwsh
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true  # stop at the first failing git
+          $login = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:TOKEN"))
+          $auth = "http.extraheader=AUTHORIZATION: basic $login"
+          git -c $auth clone --no-checkout --depth 1 "https://github.com/${{ github.repository }}.git" .
+          git -c $auth fetch --depth 1 origin ${{ github.sha }}
+          git checkout --detach ${{ github.sha }}
+          git rev-parse --show-object-format
+
+      - name: Install the compiler, Qt and the build tools
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          pacboy: >-
+            clang:p
+            cmake:p
+            ninja:p
+            qt6-base:p
+            python:p
+
+      - name: Show the tool versions
+        run: |
+          clang++ --version | head -1
+          cmake --version | head -1
+          ninja --version
+          python --version
+
+      - name: Configure, build and test (debug)
+        run: python scripts/tasks.py --test --preset debug
+
+      - name: Build (release)
+        run: python scripts/tasks.py --build --preset release

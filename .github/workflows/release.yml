@@ -1,0 +1,242 @@
+# release.yml -- builds the downloadable packages on all three systems.
+#
+#   Windows  posture-reminder-<v>-win-x64-setup.exe and posture-reminder-<v>-win-x64-portable.zip (MSYS2 CLANG64)
+#   macOS    posture-reminder-<v>-macos-universal.dmg (Apple Silicon and Intel), ad-hoc signed
+#   Linux    posture-reminder-<v>-linux-x64.AppImage, built on Ubuntu 22.04 so older distros run it
+# The names come from PLATFORM_TAGS in scripts/tasks.py.
+#
+# Each job runs the same entry point as a person would: scripts/tasks.py --installer.
+# Started by hand (Actions > release > Run workflow): the files are uploaded to the run's
+# page (Artifacts), for testing. Started by pushing a tag like v0.1.0: the tag must match
+# VERSION in CMakeLists.txt (job check), then the same, then a GitHub Release with all files
+# is created for that tag, or its files are replaced if it exists already.
+# A package can't be built for another OS, hence one machine per OS. macOS machines use
+# the free Actions minutes ten times as fast as Linux ones.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:      # the "Run workflow" button on GitHub
+
+# Read-only by default; only the release job below may write (to create the Release).
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: "6.11.*"    # the same Qt minor version as the local MSYS2 build
+
+jobs:
+  # On a tag run, stops everything before the long builds when the tag doesn't match the
+  # version in CMakeLists.txt, e.g. a tag put on an old commit: the packages would carry
+  # the old version and be published under the new tag.
+  check:
+    name: Tag matches the version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          login=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          auth="http.extraheader=AUTHORIZATION: basic $login"
+          git -c "$auth" clone --no-checkout --depth 1 "https://github.com/${{ github.repository }}.git" .
+          git -c "$auth" fetch --depth 1 origin ${{ github.sha }}
+          git checkout --detach ${{ github.sha }}
+
+      - name: Compare the tag with CMakeLists.txt
+        run: |
+          version=$(sed -nE 's/^[[:space:]]+VERSION ([0-9.]+)[[:space:]]*$/\1/p' CMakeLists.txt | head -1)
+          echo "CMakeLists.txt: VERSION $version"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "tag: $GITHUB_REF_NAME"
+            if [[ "${GITHUB_REF_NAME#v}" != "$version" ]]; then
+              echo "::error::tag $GITHUB_REF_NAME doesn't match VERSION $version in CMakeLists.txt; tag the commit that has VERSION ${GITHUB_REF_NAME#v}"
+              exit 1
+            fi
+          fi
+
+  windows:
+    name: Windows installer
+    needs: check
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      # Clone instead of actions/checkout: the repository uses SHA-256 ids,
+      # see build.yml for the details.
+      - name: Get the code
+        shell: pwsh
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $login = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:TOKEN"))
+          $auth = "http.extraheader=AUTHORIZATION: basic $login"
+          git -c $auth clone --no-checkout --depth 1 "https://github.com/${{ github.repository }}.git" .
+          git -c $auth fetch --depth 1 origin ${{ github.sha }}
+          git checkout --detach ${{ github.sha }}
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Install the compiler, Qt and the build tools
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          pacboy: >-
+            clang:p
+            cmake:p
+            ninja:p
+            qt6-base:p
+            qt6-tools:p
+            python:p
+
+      # The MSYS2 shell doesn't see the Windows PATH, so Inno Setup's folder is added here.
+      - name: Build the installer
+        run: |
+          export PATH="$PATH:/c/Program Files (x86)/Inno Setup 6"
+          python scripts/tasks.py --installer --preset release
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: posture-reminder-windows
+          path: |
+            dist/*-setup.exe
+            dist/*.zip
+          if-no-files-found: error
+
+  macos:
+    name: macOS dmg
+    needs: check
+    runs-on: macos-latest
+    env:
+      CMAKE_OSX_ARCHITECTURES: "arm64;x86_64"   # one app for Apple Silicon and Intel Macs
+    steps:
+      - name: Get the code
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          login=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          auth="http.extraheader=AUTHORIZATION: basic $login"
+          git -c "$auth" clone --no-checkout --depth 1 "https://github.com/${{ github.repository }}.git" .
+          git -c "$auth" fetch --depth 1 origin ${{ github.sha }}
+          git checkout --detach ${{ github.sha }}
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          cache: true
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Build and test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python3 scripts/tasks.py --test --preset release
+
+      - name: Build the dmg
+        run: python3 scripts/tasks.py --installer --preset release
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: posture-reminder-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  linux:
+    name: Linux AppImage
+    needs: check
+    runs-on: ubuntu-22.04
+    env:
+      CC: gcc-12
+      CXX: g++-12
+      APPIMAGE_EXTRACT_AND_RUN: "1"   # run the linuxdeploy AppImages without FUSE
+    steps:
+      - name: Get the code
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          login=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          auth="http.extraheader=AUTHORIZATION: basic $login"
+          git -c "$auth" clone --no-checkout --depth 1 "https://github.com/${{ github.repository }}.git" .
+          git -c "$auth" fetch --depth 1 origin ${{ github.sha }}
+          git checkout --detach ${{ github.sha }}
+
+      # g++-12 for C++20; the libxcb packages are what Qt's X11 plugin needs, so
+      # linuxdeploy can pack them into the AppImage.
+      - name: Install the compiler and system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-12 ninja-build libgl1-mesa-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          cache: true
+
+      - name: Install linuxdeploy
+        run: |
+          mkdir -p "$HOME/tools"
+          cd "$HOME/tools"
+          base=https://github.com/linuxdeploy
+          curl -fsSLO "$base/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
+          curl -fsSLO "$base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
+          chmod +x ./*.AppImage
+          echo "$HOME/tools" >> "$GITHUB_PATH"
+
+      - name: Build and test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python3 scripts/tasks.py --test --preset release
+
+      - name: Build the AppImage
+        run: python3 scripts/tasks.py --installer --preset release
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: posture-reminder-linux
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write     # creating the Release is the one write in this workflow
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: files
+          merge-multiple: true
+
+      # A release made by hand, or by an earlier run of this tag, gets the files replaced
+      # instead of the job failing; title and notes written on GitHub stay as they are.
+      - name: Create the release, or update its files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            echo "release $TAG exists: replacing its files"
+            gh release upload "$TAG" files/* --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" files/* --repo "$REPO" \
+              --title "Posture Reminder $TAG" --generate-notes
+          fi
