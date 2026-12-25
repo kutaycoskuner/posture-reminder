@@ -14,7 +14,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(posture-reminder
-    VERSION 0.1.0
+    VERSION 0.11.1
     DESCRIPTION "Posture reminder"
     HOMEPAGE_URL "https://github.com/kutaycoskuner/posture-reminder"
     LANGUAGES CXX)

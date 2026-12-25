@@ -104,8 +104,8 @@ The `--test`, `--run` and `--installer` commands are the same as on Linux; `--in
     - **to try it:** on GitHub, **Actions > release > Run workflow**; the finished run lists the files under **Artifacts**
     - **to publish a version:** push a tag that matches `VERSION` in `CMakeLists.txt`. The files then appear as a GitHub release; a tag that doesn't match stops the run:
       ```bash
-      git tag v0.1.0
-      git push origin v0.1.0
+      git tag v0.11.1
+      git push origin v0.11.1
       ```
 - **Website:** the `gh-pages` branch, checked out in `.pages/`. Its download buttons find the newest release by themselves; see the README on that branch.
 

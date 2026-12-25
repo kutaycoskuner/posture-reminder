@@ -7,7 +7,7 @@
 </p>
 
 <p align="right">
-    <img alt="Version" src="https://img.shields.io/badge/Version-0.1.0-06b4ba" />
+    <img alt="Version" src="https://img.shields.io/badge/Version-0.11.1-06b4ba" />
     <img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-243746" />
     <img alt="Qt 6" src="https://img.shields.io/badge/Qt-6.5%2B-41cd52" />
 </p>
